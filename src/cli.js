@@ -3,6 +3,7 @@ import { AgentLogDb } from "./db.js";
 import { formatSyncSummary, getDefaultSourcePaths, syncAllSources } from "./sync.js";
 import { formatReportTable } from "./report.js";
 import { startUiServer } from "./ui.js";
+import { runOutcomes } from "./outcomes.js";
 
 const pkgUrl = new URL("../package.json", import.meta.url);
 const pkg = JSON.parse(readFileSync(pkgUrl, "utf8"));
@@ -16,12 +17,14 @@ Usage:
   agentlog sync [options]
   agentlog report [options]
   agentlog ui [options]
+  agentlog outcomes --receipts <file|dir> --scope <id> [options]
   agentlog --help | --version
 
 Commands:
   sync      Incrementally parse Claude Code, Codex CLI, Antigravity, and kvdiff logs
   report    Print aggregated spend, token, cache hit %, and retry-loop metrics
   ui        Start read-only local HTTP dashboard bound to 127.0.0.1
+  outcomes  Read-only job outcome counts from explicit sanitized receipts (no ledger, no default paths)
 
 Sync Options:
   --claude-dir <dir>        Claude Code projects directory (default: ~/.claude/projects)
@@ -40,6 +43,11 @@ Report Options:
 UI Options:
   --port <port>             Local TCP port on 127.0.0.1, 0 for ephemeral (default: 4322)
   --days <n>                Default lookback window in days (default: 30)
+
+Outcomes Options:
+  --receipts <file|dir>     Receipt .json/.jsonl file or directory (required, repeatable)
+  --scope <id>              Only receipts with this scope are counted (required)
+  --json                    Emit machine-readable JSON output
 
 Global Options:
   --db <file>               SQLite ledger path (overrides AGENTLOG_DB, default: ~/.agentlog/agentlog.db)
@@ -67,6 +75,8 @@ function parseCliArgs(argv) {
     "days",
     "by",
     "port",
+    "receipts",
+    "scope",
   ]);
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -96,14 +106,20 @@ function parseCliArgs(argv) {
       continue;
     }
     if (valueFlags.has(rawName)) {
+      let value;
       if (inlineVal !== undefined) {
-        flags[rawName] = inlineVal;
+        value = inlineVal;
       } else {
         if (i + 1 >= argv.length) {
           throw new Error(`Missing value for --${rawName}`);
         }
-        flags[rawName] = argv[i + 1];
+        value = argv[i + 1];
         i += 1;
+      }
+      if (rawName === "receipts") {
+        (flags.receipts ??= []).push(value);
+      } else {
+        flags[rawName] = value;
       }
       continue;
     }
@@ -196,6 +212,10 @@ export async function runCli(argv, io = { stdout: console.log, stderr: console.e
     } finally {
       db.close();
     }
+  }
+
+  if (command === "outcomes") {
+    return runOutcomes(flags, io);
   }
 
   if (command === "ui") {

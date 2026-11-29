@@ -42,6 +42,34 @@ node ./bin/agentlog.js report --by model --loops-only --json
 node ./bin/agentlog.js ui --port 4322
 ```
 
+## Outcomes mode (read-only)
+
+```bash
+node ./bin/agentlog.js outcomes --receipts ./receipts --scope factory-2026-11 [--receipts more.jsonl] [--json]
+```
+
+`outcomes` reads only the files or directories named by `--receipts` (non-recursive `.json` or `.jsonl`), counts only receipts whose `scope` equals `--scope`, and writes nothing. It never opens the ledger database, never reads `~/.agentlog`, `~/.claude`, `~/.codex` or other default paths, and rejects `--db`. Exit code is 1 when `--receipts` or `--scope` is missing or no receipt file is readable.
+
+Every receipt carries `"schema": "agentlog.outcome.v1"`, a `kind`, and a `scope`. Ids match `[A-Za-z0-9._:-]{1,120}`. Any key outside the allowlist rejects the receipt (the report names the key, never its value), so free text, prompts, paths and emails cannot ride along. Missing or `null` means unobserved; `0` is an observed zero.
+
+```jsonc
+{ "schema": "agentlog.outcome.v1", "kind": "job_received", "scope": "s", "job_id": "j1", "worker": "w1", "cohort": "c1" }
+{ "schema": "agentlog.outcome.v1", "kind": "job_attempt", "scope": "s", "job_id": "j1", "attempt_id": "a1", "attempt": 1,
+  "returned": true, "usable": true, "accepted": true, "accepted_by": "reviewer1", "rework": false, "review_seconds": 60,
+  "provider_tokens": 1200, "reset": false, "dollars": 0.5, "elapsed_seconds": 300, "operator_seconds": 20 }
+{ "schema": "agentlog.outcome.v1", "kind": "transfer_result", "scope": "s", "worker": "w1", "rule_id": "r1", "case_id": "k1",
+  "eligible": true, "observed": true, "correct": true, "next_attempt_id": "a1" }
+```
+
+Rules:
+
+- Unique jobs are `job_received` ids. Exact duplicate receipts and attempts collapse and never inflate counts.
+- An attempt with no `job_received` is unmatched: listed, not counted. Two different records for one `attempt_id`, conflicting worker or cohort, ambiguous attempt order (several attempts need distinct integer `attempt`), or `usable` or `accepted` after a failed return make the job contradictory: its outcome fields are unknown and it is listed.
+- Job outcome comes from the latest attempt; `rework` and `reset` are true if any attempt says so. Numeric fields sum across attempts only when every attempt observed them; otherwise the job is `partial` and excluded from the total.
+- `accepted` counts only when `accepted_by` is present and differs from the worker; otherwise it is unknown and counted under `acceptance_not_independent_jobs`.
+- Each cohort (`cohort`, default `unspecified`) reports yes/no/unknown plus coverage for returned, usable, accepted, rework, reset, and observed/partial/missing jobs plus coverage for `review_seconds`, `provider_tokens`, `dollars`, `elapsed_seconds`, `operator_seconds`. A cohort total of `null` means unobserved, not zero. Compare rates only within a cohort.
+- Review Finding Merge transfer (extension X3, optional): per worker, `eligible` counts eligible cases, `observed` counts observed ones, and credit goes only to `correct: true` results bound by `next_attempt_id` to exactly one attempt of the same worker. No binding, an unmatched or foreign attempt, or `correct` without `observed` earns no credit (`unproven` or `contradictory`), and one next attempt credits at most one case, so repeats are `duplicate_binding_no_credit`. Rows keep `rule_id`, `case_id`, binding and status.
+
 ## Configuration
 
 - `--db <path>` or `AGENTLOG_DB=<path>`: Override the ledger SQLite file location (defaults to `~/.agentlog/agentlog.db`).
