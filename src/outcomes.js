@@ -232,7 +232,9 @@ function buildTransfers(items, jobs) {
     const resolved = job.resolved;
     for (const [attemptId, list] of job.attempts) {
       const a = list[0];
-      const entry = { jobId, worker: a.worker ?? resolved.worker };
+      const distinct = new Set(list.map(canon)).size;
+      // Only an unambiguous attempt on a non-contradictory job can prove a binding.
+      const entry = { jobId, worker: a.worker ?? resolved.worker, ok: distinct === 1 && !resolved.contradictory };
       attemptIndex.set(attemptId, [...(attemptIndex.get(attemptId) ?? []), entry]);
     }
   }
@@ -285,6 +287,9 @@ function buildTransfers(items, jobs) {
       const bound = attemptIndex.get(r.next_attempt_id) ?? [];
       if (bound.length !== 1) {
         row.status = bound.length === 0 ? "unproven_next_attempt_unmatched" : "unproven_next_attempt_ambiguous";
+        w.correct_unproven += 1;
+      } else if (!bound[0].ok) {
+        row.status = "unproven_next_attempt_contradictory";
         w.correct_unproven += 1;
       } else if (bound[0].worker !== r.worker) {
         row.status = "unproven_next_attempt_other_worker";

@@ -133,6 +133,45 @@ describe("transfer result (X3)", () => {
     assert.equal(w2.correct_credited, 0);
   });
 
+  it("withholds credit when the bound attempt is contradictory", () => {
+    const cases = {
+      returned_conflict: [att("jx", "ax", { returned: true }), att("jx", "ax", { returned: false })],
+      worker_conflict: [att("jx", "ax", { worker: "w1" }), att("jx", "ax", { worker: "w2" })],
+    };
+    for (const [name, attempts] of Object.entries(cases)) {
+      const r = buildOutcomesReport(
+        wrap([
+          recv("jx", "w1", "c1"),
+          ...attempts,
+          xfer("w1", "r1", "k1", { observed: true, correct: true, next_attempt_id: "ax" }),
+        ]),
+        { scope: "s1" },
+      );
+      assert.deepEqual(r.contradictions, [{ job_id: "jx", reasons: ["attempt_conflict:ax"] }], name);
+      const w = r.transfer.workers[0];
+      assert.equal(w.correct_credited, 0, name);
+      assert.equal(w.correct_unproven, 1, name);
+      assert.equal(w.eligible, 1, name);
+      assert.equal(w.observed, 1, name);
+      assert.equal(w.rows[0].status, "unproven_next_attempt_contradictory", name);
+      assert.equal(w.rows[0].next_attempt_id, "ax", name);
+    }
+  });
+
+  it("withholds credit when another attempt on the same job conflicts", () => {
+    const r = buildOutcomesReport(
+      wrap([
+        recv("jx", "w1", "c1"),
+        att("jx", "ax", { returned: true }),
+        att("jx", "ay", { returned: true }),
+        xfer("w1", "r1", "k1", { observed: true, correct: true, next_attempt_id: "ax" }),
+      ]),
+      { scope: "s1" },
+    );
+    assert.equal(r.transfer.workers[0].correct_credited, 0);
+    assert.equal(r.transfer.workers[0].rows[0].status, "unproven_next_attempt_contradictory");
+  });
+
   it("marks correct without observation as contradictory", () => {
     const r = buildOutcomesReport(wrap([...fixture(), xfer("w1", "r1", "k1", { correct: true })]), { scope: "s1" });
     assert.equal(r.transfer.workers[0].contradictory, 1);
